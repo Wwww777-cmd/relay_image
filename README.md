@@ -1,6 +1,6 @@
 # 中转生图
 
-一个适用于 Windows 版 Codex 的本地生图插件。端点、API Key、模型名和鉴权方式均由使用者在设置窗口填写，可随时更换。插件通过 MCP 工具接收生成请求，调用所配置的图像服务，并将图片保存到本机。
+中转站大语言模型调用生图模型插件（Windows Codex MCP 插件），由你自己填写中转站端点与 API Key，即可在 Agent 对话中调用任意兼容的生图模型，并把图片保存到本机。支持 OpenAI Images / Chat Completions / Gemini / 自定义 JSON 四种请求格式，兼容 Bearer、x-api-key 与 Gemini 鉴权头，自动解析 Base64、data URI 或图片 URL 响应；密钥经 Windows DPAPI 加密保存，不进仓库、不写日志。纯 Python 标准库实现，无需安装依赖。
 
 ![中转生图生成的小黄鸭吃包子示例](assets/duck-eating-bao.png)
 
