@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "relay_image": {
+      "command": "python",
+      "args": ["-B", "-u", "server.py"],
+      "cwd": ".",
+      "tool_timeout_sec": 660
+    }
+  }
+}

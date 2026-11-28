@@ -1,0 +1,10 @@
+{
+  "name": "local-image-tools",
+  "interface": {"displayName": "本地生图工具"},
+  "plugins": [{
+    "name": "relay-image",
+    "source": {"source": "local", "path": "./plugins/relay-image"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}
