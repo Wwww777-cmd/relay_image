@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -17,6 +18,15 @@ from config import MODES
 
 class RelayError(Exception):
     pass
+
+
+IMAGE_LIMIT = 50 * 1024 * 1024
+EDITABLE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -124,11 +134,16 @@ def upstream_error(status, body):
     return f"生图请求失败（HTTP {status}）。{hint}{detail}"
 
 
-def endpoint(cfg):
+def endpoint(cfg, operation="generate"):
+    if operation == "edit" and cfg.get("edit_endpoint"):
+        return cfg["edit_endpoint"].replace("{model}", quote(cfg["model"], safe=""))
     mode = cfg["mode"]
     url = urlsplit(cfg["endpoint"].replace("{model}", quote(cfg["model"], safe="")))
     path = url.path.rstrip("/")
-    if mode in MODES[:2] and path in ("", "/v1"):
+    if mode == MODES[0] and operation == "edit":
+        if path in ("", "/v1", "/v1/images/generations"):
+            path = "/v1/images/edits"
+    elif mode in MODES[:2] and path in ("", "/v1"):
         path = "/v1/" + ("images/generations" if mode == MODES[0] else "chat/completions")
     elif mode == MODES[2] and path in ("", "/v1beta", "/v1"):
         path = (path or "/v1beta") + "/models/" + quote(cfg["model"], safe="") + ":generateContent"
@@ -143,6 +158,9 @@ def substitute(node, values):
     if isinstance(node, list):
         return [substitute(v, values) for v in node]
     if isinstance(node, str):
+        for key in ("image", "images", "image_base64", "images_base64", "mask", "mask_base64"):
+            if node == "{" + key + "}":
+                return values[key]
         return re.sub(r"\{(prompt|model|size)\}", lambda m: values[m[1]], node)
     return node
 
@@ -159,7 +177,119 @@ def body_for(cfg, prompt, size):
     if mode == MODES[2]:
         return {"contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
-    return substitute(json.loads(cfg["template"]), {"model": model, "prompt": prompt, "size": size})
+    return substitute(json.loads(cfg["template"]), {
+        "model": model, "prompt": prompt, "size": size,
+        "image": "", "images": [], "image_base64": "", "images_base64": [],
+    })
+
+
+def image_file(path):
+    file_path = Path(path).expanduser()
+    if not file_path.is_file():
+        raise RelayError(f"找不到图片文件：{file_path}")
+    suffix = file_path.suffix.lower()
+    mime = EDITABLE_TYPES.get(suffix) or mimetypes.guess_type(file_path.name)[0]
+    if mime not in EDITABLE_TYPES.values():
+        raise RelayError("编辑图片目前支持 PNG、JPEG 和 WebP。")
+    try:
+        data = file_path.read_bytes()
+    except OSError:
+        raise RelayError(f"无法读取图片文件：{file_path}") from None
+    if not data:
+        raise RelayError(f"图片文件为空：{file_path}")
+    if len(data) > IMAGE_LIMIT:
+        raise RelayError("每张输入图片不能超过 50 MiB。")
+    return file_path, mime, data
+
+
+def image_inputs(image_paths, mask_path=""):
+    if not isinstance(image_paths, list) or not image_paths:
+        raise RelayError("请提供至少一张原图路径。第一张是要修改的原图，后续图片作为参考图。")
+    if len(image_paths) > 16:
+        raise RelayError("一次最多提供 16 张输入图片。")
+    images = [image_file(path) for path in image_paths]
+    mask = image_file(mask_path) if mask_path else None
+    total_size = sum(len(data) for _, _, data in images)
+    if mask:
+        total_size += len(mask[2])
+    if total_size > IMAGE_LIMIT:
+        raise RelayError("所有输入图和遮罩图的总大小不能超过 50 MiB。")
+    return images, mask
+
+
+def data_uri(mime, data):
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def multipart(fields, files):
+    boundary = "----RelayImage" + uuid.uuid4().hex
+    chunks = []
+    for name, value in fields:
+        chunks.extend([
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode(),
+            str(value).encode("utf-8"),
+            b"\r\n",
+        ])
+    for name, filename, mime, data in files:
+        filename = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        chunks.extend([
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode(),
+            f"Content-Type: {mime}\r\n\r\n".encode(),
+            data,
+            b"\r\n",
+        ])
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def edit_payload(cfg, prompt, size, image_paths, mask_path=""):
+    images, mask = image_inputs(image_paths, mask_path)
+    mode = cfg["mode"]
+    if mask and mode not in (MODES[0], MODES[3]):
+        raise RelayError("当前接口格式不支持 mask_path，请移除遮罩图或改用 OpenAI Images/自定义 JSON。")
+    if mode == MODES[0]:
+        fields = [("model", cfg["model"]), ("prompt", prompt), ("output_format", "png")]
+        if size:
+            fields.append(("size", size))
+        files = [
+            ("image[]", path.name, mime, data)
+            for path, mime, data in images
+        ]
+        if mask:
+            files.append(("mask", mask[0].name, mask[1], mask[2]))
+        return multipart(fields, files)
+    if mode == MODES[1]:
+        parts = [{"type": "text", "text": prompt}]
+        parts.extend({
+            "type": "image_url",
+            "image_url": {"url": data_uri(mime, data)},
+        } for _, mime, data in images)
+        return json.dumps({
+            "model": cfg["model"],
+            "messages": [{"role": "user", "content": parts}],
+        }, ensure_ascii=False).encode(), "application/json"
+    if mode == MODES[2]:
+        parts = [{"text": prompt}]
+        parts.extend({"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode("ascii")}}
+                     for _, mime, data in images)
+        return json.dumps({
+            "contents": [{"parts": parts}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+        }, ensure_ascii=False).encode(), "application/json"
+    values = {
+        "model": cfg["model"],
+        "prompt": prompt,
+        "size": size,
+        "image": data_uri(images[0][1], images[0][2]),
+        "images": [data_uri(mime, data) for _, mime, data in images],
+        "image_base64": base64.b64encode(images[0][2]).decode("ascii"),
+        "images_base64": [base64.b64encode(data).decode("ascii") for _, _, data in images],
+        "mask": data_uri(mask[1], mask[2]) if mask else "",
+        "mask_base64": base64.b64encode(mask[2]).decode("ascii") if mask else "",
+    }
+    return json.dumps(substitute(json.loads(cfg["template"]), values), ensure_ascii=False).encode(), "application/json"
 
 
 def first_image(result, cfg):
@@ -228,6 +358,10 @@ def generate(cfg, prompt, size=""):
     suffix = extension(data)
     if not suffix:
         raise RelayError("返回内容不是受支持的 PNG、JPEG、WebP 或 GIF。")
+    return save_image(cfg, data, suffix)
+
+
+def save_image(cfg, data, suffix):
     folder = Path(cfg["output"])
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{uuid.uuid4().hex}{suffix}"
@@ -239,3 +373,31 @@ def generate(cfg, prompt, size=""):
     finally:
         tmp.unlink(missing_ok=True)
     return path
+
+
+def edit_image(cfg, prompt, image_paths, size="", mask_path=""):
+    if not cfg["endpoint"]:
+        raise RelayError("请先打开中转生图设置，填写端点、模型和密钥。")
+    payload, content_type = edit_payload(cfg, prompt, size, image_paths, mask_path)
+    request = Request(endpoint(cfg, operation="edit"), data=payload,
+                      headers={"Content-Type": content_type})
+    if cfg["key"]:
+        request.add_unredirected_header(cfg["header"], " ".join(filter(None, (cfg["prefix"], cfg["key"]))))
+    data = read_http(request)
+    if not extension(data):
+        try:
+            value = first_image(json.loads(data), cfg)
+            if not isinstance(value, str):
+                raise ValueError()
+            if value.startswith(("https://", "http://")):
+                data = read_http(Request(value), downloading=True)
+            else:
+                if value.startswith("data:"):
+                    value = value.split(",", 1)[1]
+                data = base64.b64decode("".join(value.split()), validate=True)
+        except (ValueError, IndexError, KeyError, AttributeError, TypeError, binascii.Error):
+            raise RelayError("无法解析编辑结果，请核对接口格式或自定义结果路径。") from None
+    suffix = extension(data)
+    if not suffix:
+        raise RelayError("编辑接口返回内容不是受支持的 PNG、JPEG、WebP 或 GIF。")
+    return save_image(cfg, data, suffix)

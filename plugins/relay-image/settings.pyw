@@ -7,7 +7,7 @@ from config import MODES, load, save
 def main():
     root = tk.Tk()
     root.title("中转生图 · 设置")
-    root.minsize(565, 390)
+    root.minsize(565, 430)
     try:
         cfg = load()
     except Exception:
@@ -49,10 +49,12 @@ def main():
     field(advanced, 0, "鉴权请求头", "header")
     field(advanced, 1, "鉴权前缀", "prefix")
     field(advanced, 2, "自定义结果路径", "result_path")
-    ttk.Label(advanced, text="自定义请求 JSON").grid(row=3, column=0, sticky="nw", pady=7)
+    field(advanced, 3, "图片编辑端点（选填）", "edit_endpoint")
+    ttk.Label(advanced, text="留空时按接口格式自动推导编辑路径。自定义 JSON 编辑也使用此端点。").grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 6))
+    ttk.Label(advanced, text="自定义请求 JSON").grid(row=5, column=0, sticky="nw", pady=7)
     template = tk.Text(advanced, width=42, height=7, wrap="word", font="TkFixedFont")
-    template.grid(row=3, column=1, sticky="nsew", pady=7)
-    advanced.rowconfigure(3, weight=1)
+    template.grid(row=5, column=1, sticky="nsew", pady=7)
+    advanced.rowconfigure(5, weight=1)
     template.insert("1.0", cfg["template"])
 
     def select_mode(event):

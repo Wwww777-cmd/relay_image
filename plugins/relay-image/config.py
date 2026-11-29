@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 CONFIG = Path(os.environ["LOCALAPPDATA"]) / "RelayImage" / "settings.dat"
 MODES = ("OpenAI Images", "Chat Completions", "Gemini", "自定义 JSON")
 DEFAULTS = {
-    "endpoint": "", "key": "", "model": "", "mode": MODES[0],
+    "endpoint": "", "edit_endpoint": "", "key": "", "model": "", "mode": MODES[0],
     "header": "Authorization", "prefix": "Bearer",
     "template": '{\n  "model": "{model}",\n  "prompt": "{prompt}"\n}',
     "result_path": "", "output": str(Path.home() / "Pictures" / "中转生图"),
@@ -46,6 +46,9 @@ def save(values):
     url = urlsplit(values["endpoint"])
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
         raise ValueError("请填写有效的 HTTP 或 HTTPS 接口地址。")
+    edit_url = urlsplit(values.get("edit_endpoint", ""))
+    if values.get("edit_endpoint") and (edit_url.scheme not in ("http", "https") or not edit_url.hostname or edit_url.username or edit_url.password):
+        raise ValueError("请填写有效的图片编辑接口地址，或留空使用自动路径。")
     if not values["model"] or values["mode"] not in MODES:
         raise ValueError("请选择接口格式并填写模型名称。")
     if not Path(values["output"]).is_absolute():

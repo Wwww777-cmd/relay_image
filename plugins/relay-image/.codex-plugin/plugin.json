@@ -1,11 +1,11 @@
 {
   "name": "relay-image",
-  "version": "1.0.4",
-  "description": "使用自己配置的中转站生成图片。",
+  "version": "1.1.1",
+  "description": "使用自己配置的中转站生成和编辑图片。",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "中转生图",
-    "shortDescription": "通过自选中转站和模型生成图片",
+    "shortDescription": "通过自选中转站和模型生成或编辑图片",
     "category": "Productivity",
     "defaultPrompt": ["打开中转生图设置", "用中转生图生成一张雨夜街景"]
   }

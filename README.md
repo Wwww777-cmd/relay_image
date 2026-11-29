@@ -11,6 +11,7 @@
 - 支持常见 Bearer、`x-api-key` 和 Gemini API Key 请求头。
 - 自定义请求模板支持 `{prompt}`、`{model}`、`{size}` 占位符。
 - 自动解析 PNG、JPEG、WebP、GIF 的 Base64、data URI 或图片 URL 响应。
+- 支持图片编辑。第一张输入图是原图，后续输入图作为参考图，可选遮罩图。
 - API Key 和连接设置使用 Windows DPAPI 加密，保存在当前 Windows 用户的本地配置目录。
 
 当前为同步请求，每次保存响应中的第一张图片。需要异步任务轮询、请求签名、参考图上传或专有协议的服务需要扩展适配。
@@ -41,6 +42,7 @@ codex plugin add relay-image@local-image-tools
 2. 选择服务商对应的接口格式，填写 API 端点、API Key 和服务商提供的模型名。
 3. 点击“保存设置”。
 4. 在对话里描述需要生成的图片，例如“用中转生图生成一张雨夜街景”。
+5. 修改图片时，让插件调用 edit_image，并传入原图的本机路径、可选参考图路径和修改说明。
 
 也可以手动运行设置窗口。克隆本项目后，在项目根目录双击 `plugins/relay-image/settings.pyw`。或者在 PowerShell 进入插件目录后执行：
 
@@ -55,6 +57,8 @@ pythonw .\settings.pyw
 ### OpenAI Images
 
 填写图片生成端点。填入服务商的 API 基础地址或以 `/v1` 结尾的地址时，插件会补全 `/images/generations`。请求包含模型、提示词和 PNG 输出格式。可选尺寸会作为 `size` 一并发送。
+
+OpenAI Images 编辑会把原图和参考图以 multipart 表单发送到 `/images/edits`。如果端点已填写为 `/images/generations` 或 `/v1` 基础地址，插件会自动切到编辑路径。中转站使用自定义编辑路径时，可在“高级设置”中填写单独的图片编辑端点。
 
 ### Chat Completions
 
@@ -115,3 +119,19 @@ assets/duck-eating-bao.png              插件生成的示例图片
 ## 许可证
 
 本项目使用 MIT License，详见 [LICENSE](LICENSE)。
+
+## 图片编辑
+
+edit_image 工具的 image_paths 必须是本机文件路径。第一张是原图，后续图片作为参考图。OpenAI Images 模式上传 image[]，Chat Completions 模式发送 image_url data URI，Gemini 模式发送 inlineData。
+
+在高级设置填写“图片编辑端点（选填）”可以覆盖自动推导的编辑路径。OpenAI Images 使用 multipart 上传原图，字段为 image[]。自定义 JSON 模板还可使用 {image}、{images}、{image_base64}、{images_base64}、{mask} 和 {mask_base64} 占位符。
+
+示例参数包含 prompt、image_paths、可选 size 和可选 mask_path。图片编辑支持 PNG、JPEG 和 WebP 输入，每张不超过 50 MiB。输入图片不会被修改，编辑结果会另存为新文件。
+
+OpenAI Images 模式会将原图与参考图以 multipart 文件上传至 /images/edits。当设置端点是 /v1 基础地址或 /images/generations 时，插件会自动推导编辑路径。若中转站使用自定义编辑 URL，可在高级设置填写“图片编辑端点”。
+
+Chat Completions 模式会在消息中发送图片 data URI，Gemini 模式会发送 inlineData。模型和中转站必须支持对应的图像输入及编辑能力。mask_path 仅适用于 OpenAI Images 和自定义 JSON 模式。图片编辑支持 PNG、JPEG、WebP，所有输入图总大小上限为 50 MiB。
+
+自定义 JSON 编辑模板的字符串可使用 {image}、{images}、{image_base64}、{images_base64}、{mask} 和 {mask_base64} 占位符。它们分别代表第一张图片的 data URI、全部图片的 data URI 数组、第一张纯 Base64、全部纯 Base64 数组，以及可选遮罩的 data URI 和纯 Base64。占位符作为独立 JSON 字符串值使用。
+
+mask_path 目前适用于 OpenAI Images 和自定义 JSON。Chat Completions 与 Gemini 编辑请求会通过各自的图片输入格式发送原图和参考图。
